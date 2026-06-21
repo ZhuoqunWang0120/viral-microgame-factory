@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orbit Shepherd</title>
+  <style>
+    :root { color-scheme: dark; font-family: Arial, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #121417; color: #f7f4ea; }
+    main { width: min(780px, 94vw); }
+    h1 { margin: 0 0 8px; font-size: 34px; letter-spacing: 0; }
+    .rule { margin: 0 0 14px; color: #c9c4b5; line-height: 1.4; }
+    .hud { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .pill { background: #1d2424; border: 1px solid #435050; border-radius: 8px; padding: 8px 12px; }
+    button { border: 0; border-radius: 8px; min-height: 44px; font-weight: 700; cursor: pointer; }
+    #start { padding: 0 18px; margin-bottom: 12px; background: #e8f0d8; color: #121417; }
+    .grid { display: grid; grid-template-columns: repeat(5, minmax(54px, 1fr)); gap: 8px; border: 2px solid #435050; border-radius: 8px; padding: 10px; background: radial-gradient(circle, #1a2526 0%, #101417 72%); }
+    .cell { aspect-ratio: 1; background: #1e292b; border: 2px solid #344244; color: #f7f4ea; font-size: 24px; position: relative; }
+    .cell.target::after { content: ""; position: absolute; inset: 12%; border: 3px dashed currentColor; border-radius: 50%; opacity: .6; }
+    .cell.selected { outline: 4px solid #f5d76e; }
+    .cell.spark { background: #3a1e27; color: #ff6b75; }
+    .sat { width: 58%; height: 58%; border-radius: 50%; margin: auto; box-shadow: 0 0 16px currentColor; }
+    .red { color: #ff6868; background: #ff6868; } .blue { color: #62a8ff; background: #62a8ff; } .gold { color: #ffd45a; background: #ffd45a; } .mint { color: #75e3a2; background: #75e3a2; }
+    .target.red, .target.blue, .target.gold, .target.mint { background: #1e292b; }
+    .message { min-height: 30px; margin-top: 12px; font-weight: 700; color: #70e28b; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Orbit Shepherd</h1>
+    <p class="rule">Rule: click a satellite, then an adjacent empty cell to move it. Land each color on its matching dashed orbit before moves run out. Sparks block paths.</p>
+    <button id="start">Start / Restart</button>
+    <div class="hud">
+      <div class="pill">Docked: <strong id="docked">0/4</strong></div>
+      <div class="pill">Moves: <strong id="moves">10</strong></div>
+      <div class="pill">Selected: <strong id="selected">None</strong></div>
+    </div>
+    <section class="grid" id="grid" aria-label="Orbit shepherd grid"></section>
+    <div class="message" id="message">Plan two or three steps around the sparks.</div>
+  </main>
+  <script>
+    const gridEl = document.getElementById('grid');
+    const dockedEl = document.getElementById('docked');
+    const movesEl = document.getElementById('moves');
+    const selectedEl = document.getElementById('selected');
+    const message = document.getElementById('message');
+    const labels = { red: 'Red', blue: 'Blue', gold: 'Gold', mint: 'Mint' };
+    let pieces = [], targets = {}, sparks = [], moves = 10, selected = null, active = true;
+
+    function reset() {
+      pieces = [
+        { color: 'red', pos: 20, docked: false },
+        { color: 'blue', pos: 4, docked: false },
+        { color: 'gold', pos: 24, docked: false },
+        { color: 'mint', pos: 0, docked: false }
+      ];
+      targets = { red: 10, blue: 14, gold: 22, mint: 6 };
+      sparks = [7, 12, 17];
+      moves = 10;
+      selected = null;
+      active = true;
+      message.textContent = 'Choose which satellite opens the path for the others.';
+      render();
+    }
+    function pieceAt(pos) {
+      return pieces.find(piece => piece.pos === pos && !piece.docked);
+    }
+    function isBlocked(pos) {
+      return sparks.includes(pos) || Boolean(pieceAt(pos));
+    }
+    function dockedCount() {
+      return pieces.filter(piece => piece.docked).length;
+    }
+    function neighbors(a, b) {
+      const ar = Math.floor(a / 5), ac = a % 5, br = Math.floor(b / 5), bc = b % 5;
+      return Math.abs(ar - br) + Math.abs(ac - bc) === 1;
+    }
+    function end(won, text) {
+      active = false;
+      selected = null;
+      message.textContent = `${won ? 'All orbits stable.' : 'Run lost.'} ${text} Press Start / Restart to try again.`;
+    }
+    function render() {
+      gridEl.innerHTML = '';
+      for (let pos = 0; pos < 25; pos += 1) {
+        const cell = document.createElement('button');
+        const targetColor = Object.keys(targets).find(color => targets[color] === pos);
+        const piece = pieceAt(pos);
+        cell.className = 'cell';
+        if (targetColor) cell.classList.add('target', targetColor);
+        if (sparks.includes(pos)) {
+          cell.classList.add('spark');
+          cell.textContent = 'x';
+        }
+        if (piece) {
+          cell.classList.toggle('selected', selected === piece);
+          cell.innerHTML = `<div class="sat ${piece.color}" title="${labels[piece.color]} satellite"></div>`;
+        }
+        cell.addEventListener('click', () => handleCell(pos));
+        gridEl.appendChild(cell);
+      }
+      dockedEl.textContent = `${dockedCount()}/4`;
+      movesEl.textContent = moves;
+      selectedEl.textContent = selected ? labels[selected.color] : 'None';
+    }
+    function handleCell(pos) {
+      if (!active) return;
+      const piece = pieceAt(pos);
+      if (piece) {
+        selected = piece;
+        message.textContent = `${labels[piece.color]} selected. Move to an adjacent open cell.`;
+        render();
+        return;
+      }
+      if (!selected) {
+        message.textContent = 'Pick a satellite first.';
+        return;
+      }
+      if (!neighbors(selected.pos, pos) || isBlocked(pos)) {
+        message.textContent = 'Move only one step into an open neighboring cell.';
+        return;
+      }
+      selected.pos = pos;
+      moves -= 1;
+      if (targets[selected.color] === pos) {
+        selected.docked = true;
+        message.textContent = `${labels[selected.color]} locked into orbit.`;
+        selected = null;
+      } else {
+        message.textContent = 'Good move. Check whether that blocks another route.';
+      }
+      if (dockedCount() === 4) end(true, `${moves} moves left.`);
+      else if (moves <= 0) end(false, 'No moves left. The near miss should show which route was too costly.');
+      render();
+    }
+    document.getElementById('start').addEventListener('click', reset);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Enter') reset();
+    });
+    reset();
+  </script>
+</body>
+</html>

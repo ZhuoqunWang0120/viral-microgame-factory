@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Echo Lanes</title>
+  <style>
+    :root { color-scheme: dark; font-family: Arial, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #11151d; color: #f8fafc; }
+    main { width: min(900px, 94vw); }
+    h1 { margin: 0 0 8px; font-size: 34px; letter-spacing: 0; }
+    .rule { margin: 0 0 14px; color: #c8d1df; line-height: 1.4; }
+    .hud, .target { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .pill { background: #1a2230; border: 1px solid #354257; border-radius: 8px; padding: 8px 12px; }
+    button { border: 0; border-radius: 8px; min-height: 44px; cursor: pointer; font-weight: 700; }
+    #start { padding: 0 18px; margin-bottom: 12px; background: #e6edf7; color: #11151d; }
+    .board { display: grid; grid-template-columns: 1fr 170px; gap: 14px; }
+    .lanes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; border: 2px solid #354257; border-radius: 8px; padding: 10px; background: #171f2b; }
+    .lane { min-height: 260px; display: flex; flex-direction: column-reverse; gap: 8px; justify-content: flex-start; }
+    .tile, .bufferSlot, .mark { min-height: 42px; border-radius: 8px; display: grid; place-items: center; color: #071018; font-weight: 900; border: 2px solid rgba(255,255,255,.16); }
+    .tile { width: 100%; }
+    .tile.hidden { background: #2c3749; color: #aeb8c6; }
+    .tile.top { outline: 3px solid #f8fafc; }
+    .side { border: 2px solid #354257; border-radius: 8px; padding: 10px; background: #171f2b; }
+    .side h2 { margin: 0 0 10px; font-size: 15px; letter-spacing: 0; }
+    .bufferSlot { margin-bottom: 8px; background: #273246; color: #aeb8c6; border-style: dashed; }
+    .bufferSlot.filled { border-style: solid; }
+    .red { background: #ff6868; } .blue { background: #62a8ff; } .gold { background: #ffd45a; } .mint { background: #75e3a2; }
+    .mark { min-width: 42px; padding: 0 8px; }
+    .mark.done { opacity: .28; }
+    .message { min-height: 30px; margin-top: 12px; font-weight: 700; color: #70e28b; }
+    @media (max-width: 760px) { .board { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Echo Lanes</h1>
+    <p class="rule">Rule: clear the target echo order from left to right. Only each lane's top tile is playable; park up to two wrong top tiles in the buffer to reveal what is underneath.</p>
+    <button id="start">Start / Restart</button>
+    <div class="hud">
+      <div class="pill">Progress: <strong id="progress">0/10</strong></div>
+      <div class="pill">Moves: <strong id="moves">16</strong></div>
+      <div class="pill">Buffer: <strong id="bufferCount">0/2</strong></div>
+    </div>
+    <div class="target" id="target" aria-label="Target echo order"></div>
+    <section class="board">
+      <div class="lanes" id="lanes" aria-label="Layered echo lanes"></div>
+      <aside class="side">
+        <h2>Buffer</h2>
+        <div id="buffer"></div>
+      </aside>
+    </section>
+    <div class="message" id="message">Scan the visible tops, then decide what to clear or park.</div>
+  </main>
+  <script>
+    const labels = { red: 'R', blue: 'B', gold: 'G', mint: 'M' };
+    const fullLabels = { red: 'Red', blue: 'Blue', gold: 'Gold', mint: 'Mint' };
+    const lanesEl = document.getElementById('lanes');
+    const bufferEl = document.getElementById('buffer');
+    const targetEl = document.getElementById('target');
+    const progressEl = document.getElementById('progress');
+    const movesEl = document.getElementById('moves');
+    const bufferCountEl = document.getElementById('bufferCount');
+    const message = document.getElementById('message');
+    let lanes = [], target = [], buffer = [], progress = 0, moves = 16, active = true;
+
+    function reset() {
+      lanes = [
+        ['mint','red','gold','blue'],
+        ['blue','mint','red','gold'],
+        ['gold','blue','mint','red'],
+        ['red','gold','blue','mint']
+      ];
+      target = ['red','blue','red','gold','mint','gold','blue','mint','gold','red'];
+      buffer = [];
+      progress = 0;
+      moves = 16;
+      active = true;
+      message.textContent = 'Use the buffer to uncover the next useful tile.';
+      render();
+    }
+    function nextNeed() {
+      return target[progress];
+    }
+    function spendMove() {
+      moves -= 1;
+      if (moves < 0) end(false, 'No moves left. Try clearing a shorter sequence next time.');
+    }
+    function end(won, text) {
+      active = false;
+      message.textContent = `${won ? 'Echo cleared.' : 'Echo collapsed.'} ${text} Press Start / Restart to try again.`;
+    }
+    function render() {
+      targetEl.innerHTML = '';
+      target.forEach((color, index) => {
+        const mark = document.createElement('div');
+        mark.className = `mark ${color}${index < progress ? ' done' : ''}`;
+        mark.textContent = labels[color];
+        targetEl.appendChild(mark);
+      });
+      lanesEl.innerHTML = '';
+      lanes.forEach((stack, laneIndex) => {
+        const lane = document.createElement('div');
+        lane.className = 'lane';
+        stack.forEach((color, tileIndex) => {
+          const tile = document.createElement('button');
+          const isTop = tileIndex === stack.length - 1;
+          tile.className = isTop ? `tile top ${color}` : 'tile hidden';
+          tile.textContent = isTop ? fullLabels[color] : '?';
+          tile.addEventListener('click', () => playLane(laneIndex));
+          lane.appendChild(tile);
+        });
+        lanesEl.appendChild(lane);
+      });
+      bufferEl.innerHTML = '';
+      for (let i = 0; i < 2; i += 1) {
+        const color = buffer[i];
+        const slot = document.createElement('button');
+        slot.className = color ? `bufferSlot filled ${color}` : 'bufferSlot';
+        slot.textContent = color ? fullLabels[color] : 'Empty';
+        slot.addEventListener('click', () => playBuffer(i));
+        bufferEl.appendChild(slot);
+      }
+      progressEl.textContent = `${progress}/${target.length}`;
+      movesEl.textContent = moves;
+      bufferCountEl.textContent = `${buffer.length}/2`;
+    }
+    function clearColor(color) {
+      if (color !== nextNeed()) return false;
+      progress += 1;
+      spendMove();
+      if (progress === target.length) end(true, `${moves} moves left.`);
+      return true;
+    }
+    function playLane(laneIndex) {
+      if (!active) return;
+      const stack = lanes[laneIndex];
+      if (!stack.length) return;
+      const color = stack[stack.length - 1];
+      if (clearColor(color)) {
+        stack.pop();
+        message.textContent = 'Matched. New layer revealed.';
+      } else if (buffer.length < 2) {
+        buffer.push(stack.pop());
+        spendMove();
+        message.textContent = `Parked ${fullLabels[color]}. Watch the buffer limit.`;
+      } else {
+        message.textContent = `Need ${fullLabels[nextNeed()]} next, and the buffer is full.`;
+      }
+      render();
+    }
+    function playBuffer(index) {
+      if (!active || !buffer[index]) return;
+      const color = buffer[index];
+      if (!clearColor(color)) {
+        message.textContent = `Buffer tile is ${fullLabels[color]}, but next need is ${fullLabels[nextNeed()]}.`;
+        return;
+      }
+      buffer.splice(index, 1);
+      message.textContent = 'Buffer clear opened space.';
+      render();
+    }
+    document.getElementById('start').addEventListener('click', reset);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Enter') reset();
+      const lane = Number(event.key) - 1;
+      if (lane >= 0 && lane < 4) playLane(lane);
+    });
+    reset();
+  </script>
+</body>
+</html>

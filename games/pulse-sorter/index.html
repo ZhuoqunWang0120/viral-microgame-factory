@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pulse Sorter</title>
+  <style>
+    :root { color-scheme: dark; font-family: Arial, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101318; color: #f6f7fb; }
+    main { width: min(920px, 94vw); }
+    h1 { margin: 0 0 8px; font-size: 34px; letter-spacing: 0; }
+    .rule { margin: 0 0 14px; color: #c9d1dd; line-height: 1.4; }
+    .hud { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .pill { border: 1px solid #394252; border-radius: 8px; padding: 8px 12px; background: #171d26; }
+    button { border: 0; border-radius: 8px; min-height: 44px; font-weight: 700; cursor: pointer; }
+    #start { background: #f5f2e8; color: #101318; padding: 0 18px; margin-bottom: 12px; }
+    .board { display: grid; grid-template-columns: 1.15fr .75fr 1fr; gap: 14px; align-items: stretch; }
+    .panel { border: 2px solid #384252; border-radius: 8px; background: #171d26; padding: 12px; min-height: 220px; }
+    .panel h2 { margin: 0 0 10px; font-size: 15px; color: #dbe4f1; letter-spacing: 0; }
+    .queue { display: grid; gap: 8px; }
+    .pulse, .slot, .gate { min-height: 46px; border-radius: 8px; display: grid; place-items: center; color: #101318; font-weight: 900; border: 2px solid rgba(255,255,255,.18); }
+    .pulse { transition: transform .12s, opacity .12s; }
+    .pulse:hover, .slot.filled:hover { transform: translateY(-2px); }
+    .slot { background: #252e3c; color: #aeb9c8; border-style: dashed; margin-bottom: 8px; }
+    .slot.filled { border-style: solid; cursor: pointer; }
+    .gates { display: grid; gap: 8px; }
+    .gate { justify-content: start; padding: 0 12px; color: #f6f7fb; background: #202937; border-color: #465266; }
+    .need { width: 24px; height: 24px; border-radius: 50%; margin-right: 10px; display: inline-block; vertical-align: middle; }
+    .empty { opacity: .3; }
+    .red { background: #ff6868; } .blue { background: #62a8ff; } .gold { background: #ffd45a; } .mint { background: #75e3a2; }
+    .message { min-height: 30px; margin-top: 12px; font-weight: 700; color: #9ee493; }
+    @media (max-width: 760px) { .board { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Pulse Sorter</h1>
+    <p class="rule">Rule: move pulses from the queue into three buffer slots, then click buffered pulses to feed the first gate that needs that color. Clear every gate before moves run out.</p>
+    <button id="start">Start / Restart</button>
+    <div class="hud">
+      <div class="pill">Cleared: <strong id="cleared">0/12</strong></div>
+      <div class="pill">Moves: <strong id="moves">28</strong></div>
+      <div class="pill">Buffer: <strong id="bufferCount">0/3</strong></div>
+    </div>
+    <section class="board" aria-label="Pulse sorting puzzle">
+      <div class="panel">
+        <h2>Incoming Queue</h2>
+        <div class="queue" id="queue"></div>
+      </div>
+      <div class="panel">
+        <h2>Buffer Slots</h2>
+        <div id="buffer"></div>
+      </div>
+      <div class="panel">
+        <h2>Gate Orders</h2>
+        <div class="gates" id="gates"></div>
+      </div>
+    </section>
+    <div class="message" id="message">Choose what to park first, then clear gate needs in order.</div>
+  </main>
+  <script>
+    const colors = ['red', 'blue', 'gold', 'mint'];
+    const labels = { red: 'Red', blue: 'Blue', gold: 'Gold', mint: 'Mint' };
+    const queueEl = document.getElementById('queue');
+    const bufferEl = document.getElementById('buffer');
+    const gatesEl = document.getElementById('gates');
+    const clearedEl = document.getElementById('cleared');
+    const movesEl = document.getElementById('moves');
+    const bufferCountEl = document.getElementById('bufferCount');
+    const message = document.getElementById('message');
+    let queue = [], buffer = [], gates = [], moves = 28, cleared = 0, active = true;
+
+    function reset() {
+      queue = ['red','blue','gold','red','mint','blue','gold','mint','red','blue','mint','gold'];
+      gates = [
+        ['blue','red','gold'],
+        ['mint','blue','red'],
+        ['gold','mint','blue'],
+        ['red','gold','mint']
+      ];
+      buffer = [];
+      moves = 28;
+      cleared = 0;
+      active = true;
+      message.textContent = 'Scan the gate fronts before filling the buffer.';
+      render();
+    }
+    function firstNeed() {
+      return gates.find(gate => gate.length > 0);
+    }
+    function spendMove() {
+      moves -= 1;
+      if (moves < 0) end(false, 'Out of moves. Next time, avoid parking pulses you cannot use soon.');
+    }
+    function end(won, text) {
+      active = false;
+      message.textContent = `${won ? 'Complete!' : 'Puzzle lost.'} ${text} Press Start / Restart to try again.`;
+    }
+    function render() {
+      queueEl.innerHTML = '';
+      queue.forEach((color, index) => {
+        const button = document.createElement('button');
+        button.className = `pulse ${color}`;
+        button.textContent = `${index + 1}. ${labels[color]}`;
+        button.addEventListener('click', () => takePulse(index));
+        queueEl.appendChild(button);
+      });
+      bufferEl.innerHTML = '';
+      for (let i = 0; i < 3; i += 1) {
+        const color = buffer[i];
+        const button = document.createElement('button');
+        button.className = color ? `slot filled ${color}` : 'slot';
+        button.textContent = color ? labels[color] : 'Empty';
+        button.addEventListener('click', () => feedGate(i));
+        bufferEl.appendChild(button);
+      }
+      gatesEl.innerHTML = '';
+      gates.forEach((gate, index) => {
+        const row = document.createElement('div');
+        row.className = gate.length ? 'gate' : 'gate empty';
+        row.innerHTML = gate.length
+          ? `<span class="need ${gate[0]}"></span>Gate ${index + 1}: ${gate.map(color => labels[color]).join(' -> ')}`
+          : `Gate ${index + 1}: clear`;
+        gatesEl.appendChild(row);
+      });
+      clearedEl.textContent = `${cleared}/12`;
+      movesEl.textContent = moves;
+      bufferCountEl.textContent = `${buffer.length}/3`;
+    }
+    function takePulse(index) {
+      if (!active) return;
+      if (buffer.length >= 3) {
+        message.textContent = 'Buffer is full. Clear a needed color first.';
+        return;
+      }
+      buffer.push(queue.splice(index, 1)[0]);
+      spendMove();
+      message.textContent = 'Pulse parked. Can it clear the next gate need?';
+      render();
+    }
+    function feedGate(index) {
+      if (!active || !buffer[index]) return;
+      const need = firstNeed();
+      if (!need) return;
+      if (buffer[index] !== need[0]) {
+        message.textContent = `That gate needs ${labels[need[0]]} next. Keep scanning.`;
+        return;
+      }
+      need.shift();
+      buffer.splice(index, 1);
+      cleared += 1;
+      spendMove();
+      if (cleared === 12) end(true, `${moves} moves left.`);
+      else message.textContent = 'Good clear. Pick the next useful pulse.';
+      render();
+    }
+    document.getElementById('start').addEventListener('click', reset);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Enter') reset();
+      const n = Number(event.key);
+      if (n >= 1 && n <= 3) feedGate(n - 1);
+    });
+    reset();
+  </script>
+</body>
+</html>
